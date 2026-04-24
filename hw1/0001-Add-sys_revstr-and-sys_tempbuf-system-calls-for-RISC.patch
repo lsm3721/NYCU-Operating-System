@@ -1,0 +1,296 @@
+From 1cac166699bb3ec569881a6e548b4dba7883e87c Mon Sep 17 00:00:00 2001
+From: Shaomin-Li <smlee.ii14@nycu.edu.tw>
+Date: Wed, 8 Oct 2025 17:42:23 +0000
+Subject: [PATCH] Add sys_revstr and sys_tempbuf system calls for RISC-V
+
+Signed-off-by: Shaomin-Li <smlee.ii14@nycu.edu.tw>
+---
+ include/linux/syscalls.h          |   8 ++
+ include/uapi/asm-generic/unistd.h |  11 +-
+ kernel/Makefile                   |   4 +-
+ kernel/revstr.c                   |  45 +++++++++
+ kernel/tempbuf.c                  | 163 ++++++++++++++++++++++++++++++
+ 5 files changed, 229 insertions(+), 2 deletions(-)
+ create mode 100644 kernel/revstr.c
+ create mode 100644 kernel/tempbuf.c
+
+diff --git a/include/linux/syscalls.h b/include/linux/syscalls.h
+index a34b0f9a9..0bff19060 100644
+--- a/include/linux/syscalls.h
++++ b/include/linux/syscalls.h
+@@ -1276,6 +1276,14 @@ asmlinkage long sys_old_mmap(struct mmap_arg_struct __user *arg);
+  */
+ asmlinkage long sys_ni_syscall(void);
+ 
++
++/* ---- assignment for HW1: add revstr (451) and tempbuf (452) ---- */
++/* kernel/revstr.c */
++asmlinkage long sys_revstr(char __user *str, size_t n);
++
++/* kernel/tempbuf.c */
++asmlinkage long sys_tempbuf(int mode, void __user *data, size_t size);
++
+ #endif /* CONFIG_ARCH_HAS_SYSCALL_WRAPPER */
+ 
+ 
+diff --git a/include/uapi/asm-generic/unistd.h b/include/uapi/asm-generic/unistd.h
+index 45fa180cc..111cd707a 100644
+--- a/include/uapi/asm-generic/unistd.h
++++ b/include/uapi/asm-generic/unistd.h
+@@ -886,8 +886,17 @@ __SYSCALL(__NR_futex_waitv, sys_futex_waitv)
+ #define __NR_set_mempolicy_home_node 450
+ __SYSCALL(__NR_set_mempolicy_home_node, sys_set_mempolicy_home_node)
+ 
++/* ---- assignment for HW1: add revstr (451) and tempbuf (452) ---- */
++/* kernel/revstr.c */
++#define __NR_revstr   451
++__SYSCALL(__NR_revstr, sys_revstr)
++
++/* kernel/tempbuf.c */
++#define __NR_tempbuf  452
++__SYSCALL(__NR_tempbuf, sys_tempbuf)
++
+ #undef __NR_syscalls
+-#define __NR_syscalls 451
++#define __NR_syscalls 453
+ 
+ /*
+  * 32 bit systems traditionally used different
+diff --git a/kernel/Makefile b/kernel/Makefile
+index d754e0be1..0bc442574 100644
+--- a/kernel/Makefile
++++ b/kernel/Makefile
+@@ -10,7 +10,9 @@ obj-y     = fork.o exec_domain.o panic.o \
+ 	    extable.o params.o \
+ 	    kthread.o sys_ni.o nsproxy.o \
+ 	    notifier.o ksysfs.o cred.o reboot.o \
+-	    async.o range.o smpboot.o ucount.o regset.o
++	    async.o range.o smpboot.o ucount.o regset.o \
++		revstr.o tempbuf.o # assignment for HW1
++
+ 
+ obj-$(CONFIG_USERMODE_DRIVER) += usermode_driver.o
+ obj-$(CONFIG_MODULES) += kmod.o
+diff --git a/kernel/revstr.c b/kernel/revstr.c
+new file mode 100644
+index 000000000..203f79191
+--- /dev/null
++++ b/kernel/revstr.c
+@@ -0,0 +1,45 @@
++// kernel/revstr.c
++#include <linux/kernel.h>
++#include <linux/syscalls.h>
++#include <linux/uaccess.h>
++#include <linux/slab.h>
++
++asmlinkage long sys_revstr(char __user *ustr, size_t n)
++{
++    char *kbuf;
++    ssize_t i;
++
++    /* 分配 kernel buffer；額外一個 byte 為 '\0' */
++    kbuf = kmalloc(n + 1, GFP_KERNEL);
++    if (!kbuf)
++        return -ENOMEM;
++
++    /* copy from user-space: copy_from_user 返回未被複製的 byte 數（0 表示成功） */
++    if (copy_from_user(kbuf, ustr, n)) {
++        kfree(kbuf);
++        return -EFAULT;
++    }
++    kbuf[n] = '\0';
++
++    /* 印出原始字串到 kernel ring buffer */
++    pr_info("The origin string: %s\n", kbuf);
++
++    /* 反轉（in-place） */
++    for (i = 0; i < (ssize_t)(n / 2); ++i) {
++        char tmp = kbuf[i];
++        kbuf[i] = kbuf[n - 1 - i];
++        kbuf[n - 1 - i] = tmp;
++    }
++
++    /* 印出反轉後字串 */
++    pr_info("The reversed string: %s\n", kbuf);
++
++    /* 把結果 copy 回 user-space（copy n bytes） */
++    if (copy_to_user(ustr, kbuf, n)) {
++        kfree(kbuf);
++        return -EFAULT;
++    }
++
++    kfree(kbuf);
++    return 0;
++}
+diff --git a/kernel/tempbuf.c b/kernel/tempbuf.c
+new file mode 100644
+index 000000000..2e4e35a92
+--- /dev/null
++++ b/kernel/tempbuf.c
+@@ -0,0 +1,163 @@
++// kernel/tempbuf.c
++#include <linux/kernel.h>
++#include <linux/syscalls.h>
++#include <linux/uaccess.h>
++#include <linux/slab.h>
++#include <linux/list.h>
++#include <linux/mutex.h>
++#include <linux/string.h>
++#include <linux/errno.h>
++
++struct temp_entry {
++    struct list_head list;
++    size_t len;   /* length without terminating NUL (as passed by user) */
++    char *str;    /* nul-terminated kernel copy */
++};
++
++static LIST_HEAD(tempbuf_list);
++static DEFINE_MUTEX(tempbuf_lock);
++
++/* modes: match enum in userspace: PRINT=0, ADD=1, REMOVE=2 */
++asmlinkage long sys_tempbuf(int mode, void __user *data, size_t size)
++{
++    char *kbuf = NULL;
++    long ret = 0;
++
++    /* validate mode */
++    if (mode != 0 && mode != 1 && mode != 2)
++        return -EINVAL;
++
++    /* For ADD and REMOVE we must read user string into kernel */
++    if (mode == 1 || mode == 2) {
++        if (!data || size == 0)
++            return -EFAULT;
++        kbuf = kmalloc(size + 1, GFP_KERNEL);
++        if (!kbuf)
++            return -ENOMEM;
++        if (copy_from_user(kbuf, data, size)) {
++            kfree(kbuf);
++            return -EFAULT;
++        }
++        kbuf[size] = '\0';
++    }
++
++    mutex_lock(&tempbuf_lock);
++
++    if (mode == 1) { /* ADD */
++        struct temp_entry *e = kmalloc(sizeof(*e), GFP_KERNEL);
++        if (!e) {
++            ret = -ENOMEM;
++            goto out;
++        }
++        e->len = size;
++        e->str = kmalloc(size + 1, GFP_KERNEL);
++        if (!e->str) {
++            kfree(e);
++            ret = -ENOMEM;
++            goto out;
++        }
++        memcpy(e->str, kbuf, size + 1); /* include NUL */
++        INIT_LIST_HEAD(&e->list);
++        list_add_tail(&e->list, &tempbuf_list);
++        pr_info("[tempbuf] Added: %s\n", e->str);
++        ret = 0;
++        goto out;
++    }
++
++    if (mode == 2) { /* REMOVE */
++        struct temp_entry *e;
++        bool found = false;
++        list_for_each_entry(e, &tempbuf_list, list) {
++            if (e->len == size && strcmp(e->str, kbuf) == 0) {
++                list_del(&e->list);
++                pr_info("[tempbuf] Removed: %s\n", e->str);
++                kfree(e->str);
++                kfree(e);
++                found = true;
++                ret = 0;
++                break;
++            }
++        }
++        if (!found)
++            ret = -ENOENT;
++        goto out;
++    }
++
++    if (mode == 0) { /* PRINT */
++        struct temp_entry *e;
++        size_t total = 0;
++        size_t outcap; /* number of characters we can put BEFORE the NUL */
++        char *outbuf;
++        size_t copied_chars; /* number of actual chars we will report (excluding NUL) */
++
++        if (!data || size == 0) {
++            ret = -EFAULT;
++            goto out;
++        }
++
++        /* we must ensure there's room for terminating NUL in user buffer,
++           so outcap = (size > 0) ? size - 1 : 0.
++           We will copy at most outcap chars, and then write a NUL and copy
++           min(size, outcap+1) bytes to user. */
++        outcap = (size > 0) ? (size - 1) : 0;
++
++        outbuf = kmalloc(outcap + 1, GFP_KERNEL);
++        if (!outbuf) {
++            ret = -ENOMEM;
++            goto out;
++        }
++        outbuf[0] = '\0';
++
++        list_for_each_entry(e, &tempbuf_list, list) {
++            size_t add = e->len;
++            /* if not first, we need to add one space */
++            if (total != 0) {
++                if (total >= outcap)
++                    break; /* no room even for a space */
++                outbuf[total] = ' ';
++                total += 1;
++            }
++            if (total >= outcap)
++                break;
++            if (total + add > outcap) {
++                size_t can = outcap - total;
++                memcpy(outbuf + total, e->str, can);
++                total += can;
++                break;
++            } else {
++                memcpy(outbuf + total, e->str, add);
++                total += add;
++            }
++        }
++
++        /* ensure null termination in kernel buffer */
++        if (total <= outcap)
++            outbuf[total] = '\0';
++        else
++            outbuf[outcap] = '\0';
++
++        pr_info("[tempbuf] %s\n", outbuf);
++
++        /* copy to user: copy min(size, total+1) bytes so we include NUL if possible */
++        {
++            size_t want = (total + 1 <= size) ? (total + 1) : size;
++            if (copy_to_user(data, outbuf, want)) {
++                kfree(outbuf);
++                ret = -EFAULT;
++                goto out;
++            }
++        }
++
++        /* return number of characters (excluding terminating NUL) actually copied */
++        copied_chars = (total <= outcap) ? total : outcap;
++        kfree(outbuf);
++        ret = (long)copied_chars;
++        goto out;
++    }
++
++out:
++    mutex_unlock(&tempbuf_lock);
++    if (kbuf)
++        kfree(kbuf);
++    return ret;
++}
+-- 
+2.43.0
+

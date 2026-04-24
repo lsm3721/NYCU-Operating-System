@@ -1,0 +1,30 @@
+版本號問題解決
+
+問題：
+第一次clone專案後有成功
+但侯來實作system call時寫得太亂，且執行make release導致程式爛掉
+所以想重新來過
+但是後來的每次localversion都顯示不出來
+
+已經透過 
+make ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- defconfig 
+make ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- menuconfig
+設定了localversion = -os-314581019
+接著用grep LOCALVERSION .config確認，也顯示有設定好localversion了
+但使用make kernelrelease卻還是只有6.1.0
+
+
+解法：
+# 刪除舊的快取設定檔
+rm -f include/config/LOCALVERSION
+
+# 更新 config 與相關生成檔
+make ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- olddefconfig
+
+# 準備建構環境（這步會建立 include/config/kernel.release）
+make ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- prepare
+
+# 確認最終版本字串
+make kernelrelease
+
+make ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- -j$(nproc)

@@ -1,0 +1,26 @@
+(要先更新好kfetch_mod_314581019.c，並make出新的.ko檔)
+
+(用docker的console)
+cd /home/ubuntu/hw3
+cp kfetch_mod_314581019.ko ./../initramfs
+
+cd /home/ubuntu/initramfs/
+find . | cpio -o -H newc | gzip > ../initramfs.cpio.gz
+cd ..
+
+
+qemu-system-riscv64 -nographic -machine virt -m 1024 -smp 4 \
+    -kernel hw3v2/Image \
+    -initrd initramfs.cpio.gz \
+    -append "console=ttyS0 loglevel=3 hostname=riscv-vm-314581019"
+
+
+insmod kfetch_mod_314581019.ko
+lsmod 
+modinfo tls
+
+./kfetch -h
+./kfetch -a
+./kfetch -c -m
+./kfetch 
+

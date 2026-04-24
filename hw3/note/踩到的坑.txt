@@ -1,0 +1,28 @@
+1. 助教給的devkit裡面的執行檔似乎是用Apple架構的CPU編譯
+   => 照gemini說的，我把原本的執行檔清掉，用自己的電腦重新編過
+   => 助教後來有上傳新的devkit，用這個devkit重新編譯 (hw3v2)
+
+2. 第一次進QEMU時，./kfetch -a無法輸出東西
+   => gemini說助教給的user program(kfetch) 裡面有bug(34行)，我註解掉原本生成程式的其中一行：
+
+    len = ptr - kbuf; // 計算總長度
+    mutex_unlock(&kfetch_mutex); // 解鎖
+
+    // [Hack] 就算使用者只要求 1 byte (count=1)，我們還是強制回傳所有資料
+    // 因為 kfetch.c 有 Bug，或者是為了作業測試需求。
+    // if (len > count) len = count;  <--- 註解掉這行！
+    
+    if (copy_to_user(buf, kbuf, len)) {
+        kfree(kbuf);
+        return -EFAULT;
+    }
+
+   => 助教有上傳新的kfetch，因此取消註解
+
+--------------------------------------------------------------------------------------
+3. CPU輸出很長的字串
+   => 是可以的
+
+4. make應該編譯內核模組原始碼。
+   make clean應該清理目錄中不必要的檔案。
+   => 有達成要求 (看同學提問)

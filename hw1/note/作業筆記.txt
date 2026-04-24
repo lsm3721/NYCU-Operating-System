@@ -1,0 +1,15 @@
+作業步驟：下載 kernel → config → 編譯 → 修改 syscall → QEMU 測試 → 提交
+開發環境：Windows -> WSL2(Ubuntu) -> Docker
+
+進入Docker：
+打開ubuntu Terminal
+cd ~/os_hw/docker/home/ubuntu/linux	// 進入專案資料夾
+code .					// 在當前位置打開VScode
+
+sudo service docker start		// 啟動Docker
+docker ps				// 查看正在跑的容器
+docker exec -it <container_name> /bin/bash	// 進入容器 (<container_name> = os_hw_main_1)
+cd /home/ubuntu/linux				// 進入工作目錄 (對應到主機端的 ./docker/home/ubuntu/linux)
+
+
+docker start <容器ID或名稱>	// 啟動這個已經建立過的容器
